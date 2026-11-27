@@ -16,6 +16,10 @@ class Settings(BaseSettings):
     # Swagger и схема API открыты без входа — включать только для разработки.
     docs_enabled: bool = False
 
+    # Заявки на регистрацию со страницы входа; учётная запись закрыта, пока её не одобрит
+    # администратор. false — учётные записи заводит только администратор.
+    registration_enabled: bool = True
+
     # Первый администратор создаётся при старте, если пользователей нет.
     admin_username: str | None = None
     admin_password: str | None = None

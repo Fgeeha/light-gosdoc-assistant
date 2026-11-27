@@ -37,7 +37,7 @@ function App() {
         <Route path="/check" element={<Check />} />
         <Route path="/letter" element={<Letter />} />
         <Route path="/table" element={<Table />} />
-        {user.is_admin && <Route path="/norms" element={<Norms />} />}
+        {(user.is_admin || user.is_lawyer) && <Route path="/norms" element={<Norms />} />}
         {user.is_admin && <Route path="/admin" element={<Admin me={user} />} />}
         <Route path="*" element={<Navigate to="/check" replace />} />
       </Route>

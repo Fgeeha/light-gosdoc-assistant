@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet } from "react-router";
 import { api, type User } from "./api";
+import { Button, ErrorNote, Field } from "./ui";
 
 type Status = { model: string; online: boolean; loaded?: boolean };
 
@@ -43,10 +44,71 @@ function ModelStatus() {
   );
 }
 
+const EMPTY = { current_password: "", new_password: "" };
+
+/** Смена своего пароля; сервер завершает сессии на остальных устройствах. */
+function PasswordDialog({ dialog }: { dialog: React.RefObject<HTMLDialogElement | null> }) {
+  const [form, setForm] = useState(EMPTY);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    try {
+      await api("/auth/password", { method: "POST", json: form });
+      setForm(EMPTY);
+      setDone(true);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialog}
+      onClose={() => {
+        setForm(EMPTY);
+        setError(null);
+        setDone(false);
+      }}
+      className="m-auto w-[min(440px,calc(100vw-32px))] rounded-md p-0 text-ink shadow-2xl backdrop:bg-ink/40"
+    >
+      <form onSubmit={submit} className="space-y-4 p-6">
+        <h2 className="text-[19px] font-semibold">Смена пароля</h2>
+        {done ? (
+          <p role="status" className="text-[15px]">
+            Пароль изменён. Сессии на других устройствах завершены.
+          </p>
+        ) : (
+          <>
+            <Field label="Текущий пароль">
+              <input className="field" type="password" required autoComplete="current-password" value={form.current_password} onChange={(e) => setForm({ ...form, current_password: e.target.value })} />
+            </Field>
+            <Field label="Новый пароль" hint="Не короче 8 символов">
+              <input className="field" type="password" required minLength={8} maxLength={72} autoComplete="new-password" value={form.new_password} onChange={(e) => setForm({ ...form, new_password: e.target.value })} />
+            </Field>
+            {error && <ErrorNote>{error}</ErrorNote>}
+          </>
+        )}
+        <div className="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="secondary" onClick={() => dialog.current?.close()}>
+            {done ? "Закрыть" : "Отмена"}
+          </Button>
+          {!done && <Button>Сменить пароль</Button>}
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
 export default function Layout({ user, onLogout }: { user: User; onLogout: () => void }) {
-  const items = user.is_admin
-    ? [...NAV, { to: "/norms", label: "Справочник" }, { to: "/admin", label: "Пользователи" }]
-    : NAV;
+  const passwordDialog = useRef<HTMLDialogElement>(null);
+  const items = [
+    ...NAV,
+    ...(user.is_admin || user.is_lawyer ? [{ to: "/norms", label: "Справочник" }] : []),
+    ...(user.is_admin ? [{ to: "/admin", label: "Пользователи" }] : []),
+  ];
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[264px_1fr]">
       <aside className="bg-ink text-white lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col">
@@ -74,13 +136,18 @@ export default function Layout({ user, onLogout }: { user: User; onLogout: () =>
         </nav>
         <div className="mt-auto hidden space-y-3 px-3 pb-5 lg:block">
           <ModelStatus />
-          <div className="flex items-center justify-between gap-2 px-2 text-[13px]">
-            <span className="truncate text-white/80" title={user.username}>
+          <div className="px-2 text-[13px]">
+            <div className="truncate text-white/80" title={user.username}>
               {user.full_name || user.username}
-            </span>
-            <button onClick={onLogout} className="shrink-0 text-white/60 hover:text-white">
-              Выйти
-            </button>
+            </div>
+            <div className="mt-1 flex justify-between gap-2">
+              <button onClick={() => passwordDialog.current?.showModal()} className="text-white/60 hover:text-white">
+                Сменить пароль
+              </button>
+              <button onClick={onLogout} className="text-white/60 hover:text-white">
+                Выйти
+              </button>
+            </div>
           </div>
         </div>
       </aside>
@@ -88,12 +155,16 @@ export default function Layout({ user, onLogout }: { user: User; onLogout: () =>
         <div className="mx-auto max-w-[1360px]">
           <Outlet />
         </div>
-        <div className="mt-10 flex justify-end lg:hidden">
+        <div className="mt-10 flex justify-end gap-5 lg:hidden">
+          <button onClick={() => passwordDialog.current?.showModal()} className="text-sm text-muted">
+            Сменить пароль
+          </button>
           <button onClick={onLogout} className="text-sm text-muted">
             Выйти ({user.username})
           </button>
         </div>
       </main>
+      <PasswordDialog dialog={passwordDialog} />
     </div>
   );
 }

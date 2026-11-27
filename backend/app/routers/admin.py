@@ -33,6 +33,7 @@ def create_user(body: UserCreate, admin: AdminUser, db: DB) -> User:
         full_name=body.full_name.strip(),
         password_hash=hash_password(body.password),
         is_admin=body.is_admin,
+        is_lawyer=body.is_lawyer,
     )
     db.add(user)
     try:
@@ -41,10 +42,11 @@ def create_user(body: UserCreate, admin: AdminUser, db: DB) -> User:
         db.rollback()
         raise taken from None
     audit.info(
-        "%r создал пользователя %r (администратор: %s)",
+        "%r создал пользователя %r (администратор: %s, юрист: %s)",
         admin.username,
         user.username,
         user.is_admin,
+        user.is_lawyer,
     )
     return user
 
@@ -65,8 +67,11 @@ def update_user(
         user.token_version += 1  # завершает все сессии пользователя
     if body.is_admin is not None:
         user.is_admin = body.is_admin
+    if body.is_lawyer is not None:
+        user.is_lawyer = body.is_lawyer
     if body.is_active is not None:
         user.is_active = body.is_active
+        user.is_pending = False  # решение по заявке принято
     db.commit()
     changed = sorted(body.model_dump(exclude_unset=True, exclude={"password"}))
     audit.info(

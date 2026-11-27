@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type User } from "../api";
 import { Button, ErrorNote, Field, PageHeader } from "../ui";
 
-const NEW = { username: "", full_name: "", password: "", is_admin: false };
+const NEW = { username: "", full_name: "", password: "", is_admin: false, is_lawyer: false };
 
 export default function Admin({ me }: { me: User }) {
   const [users, setUsers] = useState<User[]>([]);
@@ -44,7 +44,7 @@ export default function Admin({ me }: { me: User }) {
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <PageHeader title="Пользователи" lead="Учётные записи сотрудников, которым открыт доступ к ассистенту." />
+        <PageHeader title="Пользователи" lead="Учётные записи сотрудников. Заявки со страницы входа появляются здесь — одобрите заявку, чтобы сотрудник смог войти." />
         <Button onClick={() => dialog.current?.showModal()}>Добавить пользователя</Button>
       </div>
       {error && <div className="mb-4"><ErrorNote>{error}</ErrorNote></div>}
@@ -63,9 +63,11 @@ export default function Admin({ me }: { me: User }) {
               <tr key={u.id} className={u.is_active ? "" : "text-muted"}>
                 <td className="border-b border-line/70 px-4 py-3">{u.full_name || "—"}</td>
                 <td className="border-b border-line/70 px-4 py-3 font-mono text-[13px]">{u.username}</td>
-                <td className="border-b border-line/70 px-4 py-3">{u.is_admin ? "Администратор" : "Сотрудник"}</td>
+                <td className="border-b border-line/70 px-4 py-3">{[u.is_admin && "Администратор", u.is_lawyer && "Юрист"].filter(Boolean).join(", ") || "Сотрудник"}</td>
                 <td className="border-b border-line/70 px-4 py-3">
-                  <span className={u.is_active ? "text-ins" : "text-del"}>{u.is_active ? "Открыт" : "Заблокирован"}</span>
+                  <span className={u.is_active ? "text-ins" : u.is_pending ? "text-amber" : "text-del"}>
+                    {u.is_active ? "Открыт" : u.is_pending ? "Заявка" : "Закрыт"}
+                  </span>
                 </td>
                 <td className="whitespace-nowrap border-b border-line/70 px-4 py-3 tabular-nums">
                   {new Date(u.created_at).toLocaleDateString("ru-RU")}
@@ -83,7 +85,10 @@ export default function Admin({ me }: { me: User }) {
                   {u.id !== me.id && (
                     <>
                       <Button variant="quiet" onClick={() => patch(u, { is_active: !u.is_active })}>
-                        {u.is_active ? "Заблокировать" : "Разблокировать"}
+                        {u.is_active ? "Закрыть доступ" : u.is_pending ? "Одобрить" : "Открыть доступ"}
+                      </Button>
+                      <Button variant="quiet" title="Юрист ведёт справочник актов" onClick={() => patch(u, { is_lawyer: !u.is_lawyer })}>
+                        {u.is_lawyer ? "Снять юриста" : "Сделать юристом"}
                       </Button>
                       <Button variant="quiet" onClick={() => patch(u, { is_admin: !u.is_admin })}>
                         {u.is_admin ? "Снять права" : "Сделать админом"}
@@ -119,6 +124,10 @@ export default function Admin({ me }: { me: User }) {
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" className="size-4 accent-seal" checked={form.is_admin} onChange={(e) => setForm({ ...form, is_admin: e.target.checked })} />
             Права администратора
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" className="size-4 accent-seal" checked={form.is_lawyer} onChange={(e) => setForm({ ...form, is_lawyer: e.target.checked })} />
+            Юрист — ведёт справочник актов
           </label>
           {formError && <ErrorNote>{formError}</ErrorNote>}
           <div className="flex justify-end gap-2 pt-2">

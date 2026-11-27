@@ -21,7 +21,9 @@ class UserOut(BaseModel):
     username: str
     full_name: str
     is_admin: bool
+    is_lawyer: bool
     is_active: bool
+    is_pending: bool
     created_at: datetime
 
 
@@ -30,12 +32,25 @@ class UserCreate(BaseModel):
     full_name: str = Field(default="", max_length=200)
     password: str = Password
     is_admin: bool = False
+    is_lawyer: bool = False
+
+
+class RegisterIn(BaseModel):
+    username: str = Username
+    full_name: str = Field(default="", max_length=200)
+    password: str = Password
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(max_length=200)
+    new_password: str = Password
 
 
 class UserUpdate(BaseModel):
     full_name: str | None = Field(default=None, max_length=200)
     password: str | None = Field(default=None, min_length=8, max_length=72)
     is_admin: bool | None = None
+    is_lawyer: bool | None = None
     is_active: bool | None = None
 
 

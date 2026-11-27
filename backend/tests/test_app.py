@@ -579,3 +579,83 @@ def test_login_attempts_are_counted_atomically(monkeypatch):
     for name in ("a", "b", "c", "d"):
         auth._reserve_attempt(name)
     assert len(auth._failures) == 3 and "race" not in auth._failures
+
+
+def test_lawyer_edits_norms_but_does_not_manage_users(admin):
+    body = {"username": "lawyer", "password": "lawyer-password", "is_lawyer": True}
+    assert admin.post("/api/admin/users", json=body).status_code == 201
+    with TestClient(app) as lawyer:
+        assert lawyer.post("/api/auth/login", json=body).json()["is_lawyer"] is True
+        assert lawyer.get("/api/admin/norms").status_code == 200
+        r = lawyer.patch("/api/admin/norms/fz-152", json={"verified": True})
+        assert r.status_code == 200 and r.json()["updated_by"] == "lawyer"
+        assert lawyer.get("/api/admin/users").status_code == 403
+
+
+def test_registration_waits_for_admin_approval(admin, anon):
+    body = {"username": "newbie", "full_name": "Новиков Н. Н.", "password": "newbie-password"}
+    r = anon.post("/api/auth/register", json=body)
+    assert r.status_code == 202
+    # Занятый логин: форма отвечает так же, как на свободный.
+    assert anon.post("/api/auth/register", json=body | {"username": "ADMIN"}).json() == r.json()
+    assert anon.post("/api/auth/register", json=body | {"password": "short"}).status_code == 422
+    r = anon.post("/api/auth/login", json=body)
+    assert r.status_code == 403 and "не одобрена" in r.json()["detail"]
+
+    user = next(u for u in admin.get("/api/admin/users").json() if u["username"] == "newbie")
+    assert user["is_pending"] and not user["is_active"]
+    assert not user["is_admin"] and not user["is_lawyer"]
+    r = admin.patch(f"/api/admin/users/{user['id']}", json={"is_active": True})
+    assert not r.json()["is_pending"]
+    assert anon.post("/api/auth/login", json=body).status_code == 200
+    # Закрытый позже доступ — уже блокировка, а не заявка.
+    r = admin.patch(f"/api/admin/users/{user['id']}", json={"is_active": False})
+    assert not r.json()["is_pending"]
+    assert "заблокирована" in anon.post("/api/auth/login", json=body).json()["detail"]
+    # Пароль администратора заявкой на его логин не перезаписан.
+    assert admin.get("/api/auth/me").status_code == 200
+
+
+def test_registration_can_be_disabled_and_is_capped(anon, monkeypatch):
+    from app.config import get_settings
+    from app.routers import auth
+
+    body = {"username": "flood", "password": "flood-password"}
+    assert anon.get("/api/auth/registration").json() == {"enabled": True}
+    monkeypatch.setattr(auth, "MAX_PENDING", 0)
+    assert anon.post("/api/auth/register", json=body).status_code == 503
+    monkeypatch.setattr(get_settings(), "registration_enabled", False)
+    assert anon.post("/api/auth/register", json=body).status_code == 403
+    assert anon.get("/api/auth/registration").json() == {"enabled": False}
+
+
+def test_registration_waits_for_first_admin(anon, monkeypatch):
+    # Заявка в пустую таблицу помешала бы создать первого администратора при старте.
+    from sqlalchemy import false
+
+    from app.db import User
+
+    monkeypatch.setattr(User, "is_admin", false())
+    body = {"username": "early", "password": "early-password"}
+    assert anon.post("/api/auth/register", json=body).status_code == 503
+
+
+def test_user_changes_own_password(admin):
+    body = {"username": "changer", "password": "old-password"}
+    assert admin.post("/api/admin/users", json=body).status_code == 201
+    with TestClient(app) as user, TestClient(app) as other:
+        assert user.post("/api/auth/login", json=body).status_code == 200
+        assert other.post("/api/auth/login", json=body).status_code == 200
+        change = {"current_password": "wrong-password", "new_password": "new-password"}
+        assert user.post("/api/auth/password", json=change).status_code == 400
+        change["current_password"] = "old-password"
+        assert (
+            user.post("/api/auth/password", json=change | {"new_password": "ж" * 40}).status_code
+            == 422
+        )
+        assert user.post("/api/auth/password", json=change).status_code == 204
+        assert user.get("/api/auth/me").status_code == 200  # эта сессия продолжена
+        assert other.get("/api/auth/me").status_code == 401  # остальные завершены
+        assert other.post("/api/auth/login", json=body).status_code == 401
+        new = body | {"password": "new-password"}
+        assert other.post("/api/auth/login", json=new).status_code == 200

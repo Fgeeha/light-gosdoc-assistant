@@ -3,11 +3,20 @@ import time
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from app.audit import audit, client_ip
+from app.config import get_settings
 from app.db import User
-from app.schemas import LoginIn, UserOut
-from app.security import COOKIE_NAME, DB, CurrentUser, set_session_cookie, verify_password
+from app.schemas import LoginIn, PasswordChange, RegisterIn, UserOut
+from app.security import (
+    COOKIE_NAME,
+    DB,
+    CurrentUser,
+    hash_password,
+    set_session_cookie,
+    verify_password,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -19,6 +28,8 @@ MAX_TRACKED = 10_000  # перебор по случайным логинам н
 # Логин → время попыток без успешного входа. Порядок вставки = давность последней попытки.
 _failures: dict[str, list[float]] = {}
 _lock = threading.Lock()  # вход — синхронный обработчик, вызовы идут из пула потоков
+# Регистрация открыта без входа: потолок нерассмотренных заявок не даёт забить ими таблицу.
+MAX_PENDING = 200
 
 
 def _reserve_attempt(name: str) -> bool:
@@ -67,11 +78,88 @@ def login(body: LoginIn, request: Request, response: Response, db: DB) -> User:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Неверный логин или пароль")
     if not user.is_active:
         audit.warning("Вход в заблокированную учётную запись: %r, адрес %s", user.username, ip)
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Учётная запись заблокирована")
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Заявка ещё не одобрена администратором"
+            if user.is_pending
+            else "Учётная запись заблокирована",
+        )
     _forget(login_name)
     audit.info("Вход: %r, адрес %s", user.username, ip)
     set_session_cookie(response, user)
     return user
+
+
+@router.get("/registration")
+def registration_status() -> dict[str, bool]:
+    """Открыт ли приём заявок — страница входа прячет форму, если нет."""
+    return {"enabled": get_settings().registration_enabled}
+
+
+@router.post("/register", status_code=status.HTTP_202_ACCEPTED)
+def register(body: RegisterIn, request: Request, db: DB) -> dict[str, str]:
+    """Заявка на учётную запись: создаётся закрытой, доступ открывает администратор."""
+    if not get_settings().registration_enabled:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Регистрация отключена администратором")
+    paused = HTTPException(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        "Приём заявок приостановлен — обратитесь к администратору",
+    )
+    # Пока нет администратора, одобрять заявки некому, а непустая таблица пользователей
+    # помешала бы создать первого администратора при старте (main.bootstrap_admin).
+    if db.scalar(select(User.id).where(User.is_admin).limit(1)) is None:
+        raise paused
+    if db.scalar(select(func.count()).select_from(User).where(User.is_pending)) >= MAX_PENDING:
+        audit.warning("Заявка отклонена: слишком много нерассмотренных заявок")
+        raise paused
+    # Хеш считается до проверки логина, а ответ одинаков для занятого и свободного логина:
+    # сама форма не подсказывает, какие учётные записи существуют. Полностью это не скрыть —
+    # вход с только что отправленными логином и паролем различит заявку (403) и чужую
+    # запись (401); каждая такая проверка стоит заявки из MAX_PENDING и записи в журнале.
+    password_hash = hash_password(body.password)
+    ip = client_ip(request)
+    created = False
+    if not db.scalar(select(User.id).where(func.lower(User.username) == body.username.lower())):
+        db.add(
+            User(
+                username=body.username,
+                full_name=body.full_name.strip(),
+                password_hash=password_hash,
+                is_active=False,
+                is_pending=True,
+            )
+        )
+        try:
+            db.commit()
+            created = True
+        except IntegrityError:  # тот же логин создан параллельным запросом
+            db.rollback()
+    if created:
+        audit.info("Заявка на регистрацию: %r, адрес %s", body.username, ip)
+    else:
+        audit.warning("Заявка на занятый логин: %r, адрес %s", body.username, ip)
+    return {"detail": "Заявка принята. Войти можно после одобрения администратором"}
+
+
+@router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+def change_password(body: PasswordChange, user: CurrentUser, response: Response, db: DB) -> None:
+    # Тот же счётчик, что у входа: украденная сессия не даёт перебирать текущий пароль.
+    name = user.username.lower()
+    if not _reserve_attempt(name):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Слишком много неудачных попыток. Повторите через 15 минут",
+        )
+    if not verify_password(body.current_password, user.password_hash):
+        audit.warning("Неудачная смена пароля: %r", user.username)
+        # Не 401: сессия действительна, выбрасывать пользователя на страницу входа незачем.
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Текущий пароль указан неверно")
+    _forget(name)
+    user.password_hash = hash_password(body.new_password)
+    user.token_version += 1  # завершает сессии на других устройствах
+    db.commit()
+    audit.info("Смена пароля: %r", user.username)
+    set_session_cookie(response, user)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

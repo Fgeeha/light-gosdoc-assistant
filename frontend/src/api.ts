@@ -6,7 +6,9 @@ export type User = {
   username: string;
   full_name: string;
   is_admin: boolean;
+  is_lawyer: boolean;
   is_active: boolean;
+  is_pending: boolean;
   created_at: string;
 };
 

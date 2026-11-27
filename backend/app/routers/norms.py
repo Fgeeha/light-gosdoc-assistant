@@ -18,7 +18,7 @@ from sqlalchemy import select
 
 from app.audit import audit
 from app.db import Norm, NormChange
-from app.security import DB, AdminUser
+from app.security import DB, NormsUser
 from app.services import norms_store, sources, status_sync
 from app.services.normcheck import load_norms, replaced_by_text, replacements
 
@@ -91,12 +91,12 @@ class NormPatch(BaseModel):
 
 
 @router.get("", response_model=list[NormOut])
-def list_norms(_: AdminUser) -> list[NormOut]:
+def list_norms(_: NormsUser) -> list[NormOut]:
     return [_to_out(n) for n in load_norms()]
 
 
 @router.patch("/{norm_id}", response_model=NormOut)
-def update_norm(norm_id: str, body: NormPatch, admin: AdminUser, db: DB) -> NormOut:
+def update_norm(norm_id: str, body: NormPatch, user: NormsUser, db: DB) -> NormOut:
     row = db.get(Norm, norm_id)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Акт не найден в справочнике")
@@ -120,21 +120,21 @@ def update_norm(norm_id: str, body: NormPatch, admin: AdminUser, db: DB) -> Norm
     if body.verified:
         data.pop("sync_note", None)  # пояснение автосверки снято вместе с подтверждением
     # Отметка правки: seed() не перезапишет такую запись из norms.json.
-    data["updated_by"] = admin.username
+    data["updated_by"] = user.username
     data["updated_at"] = datetime.now(UTC).isoformat(timespec="seconds")
     # Какие поля решил юрист: seed() не перезапишет их из norms.json, остальные — обновит.
     edited = set(data.get("edited_fields") or []) | (set(changes) - {"verified"}) | {"verified"}
     data["edited_fields"] = sorted(edited)
-    db.add(NormChange(norm_id=norm_id, changed_by=admin.username, before=row.data, after=data))
+    db.add(NormChange(norm_id=norm_id, changed_by=user.username, before=row.data, after=data))
     row.data = data
     db.commit()
-    audit.info("%r изменил акт %s: %s", admin.username, norm_id, ", ".join(sorted(changes)) or "—")
+    audit.info("%r изменил акт %s: %s", user.username, norm_id, ", ".join(sorted(changes)) or "—")
     norms_store.refresh()
     return _to_out(data)
 
 
 @router.get("/export")
-def export_norms(_: AdminUser) -> JSONResponse:
+def export_norms(_: NormsUser) -> JSONResponse:
     """Текущий справочник в формате norms.json: для git, сверки скриптами и резервной копии."""
     return JSONResponse(
         {"norms": norms_store.export()},
@@ -143,7 +143,7 @@ def export_norms(_: AdminUser) -> JSONResponse:
 
 
 @router.get("/{norm_id}/history", response_model=list[NormChangeOut])
-def norm_history(norm_id: str, _: AdminUser, db: DB) -> list[NormChange]:
+def norm_history(norm_id: str, _: NormsUser, db: DB) -> list[NormChange]:
     return list(
         db.scalars(
             select(NormChange)
@@ -154,7 +154,7 @@ def norm_history(norm_id: str, _: AdminUser, db: DB) -> list[NormChange]:
 
 
 @router.post("/sync", response_model=SyncReport)
-def sync_statuses(admin: AdminUser) -> status_sync.Report:
+def sync_statuses(user: NormsUser) -> status_sync.Report:
     """Сверить статусы со внешними источниками и сразу записать расхождения в справочник.
 
     Около 70 запросов к двум сайтам, 1–3 минуты (в nginx для этого адреса таймаут 600 с).
@@ -164,12 +164,12 @@ def sync_statuses(admin: AdminUser) -> status_sync.Report:
     if not report["checked"]:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Источники статусов недоступны")
     norms_store.save(records, before)
-    audit.info("%r запустил сверку статусов: изменено %d", admin.username, len(report["changed"]))
+    audit.info("%r запустил сверку статусов: изменено %d", user.username, len(report["changed"]))
     return report
 
 
 @router.get("/updates", response_model=list[sources.Change])
-def check_updates(_: AdminUser, days: int = Query(30, ge=1, le=365)) -> list[sources.Change]:
+def check_updates(_: NormsUser, days: int = Query(30, ge=1, le=365)) -> list[sources.Change]:
     """Публикации за последние `days` дней, затрагивающие отслеживаемые акты (pravo.gov.ru)."""
     since = date.today() - timedelta(days)
     # Обход — сотни запросов подряд; без общего предела кнопка могла висеть минутами.

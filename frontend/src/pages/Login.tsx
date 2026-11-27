@@ -1,19 +1,36 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type User } from "../api";
 import { Button, ErrorNote, Field } from "../ui";
 
 export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
+  const [registering, setRegistering] = useState(false);
+  const [canRegister, setCanRegister] = useState(false);
+  const [fullName, setFullName] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    api<{ enabled: boolean }>("/auth/registration").then((r) => setCanRegister(r.enabled), () => {});
+  }, []);
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
-      onLogin(await api<User>("/auth/login", { method: "POST", json: { username, password } }));
+      if (registering) {
+        const json = { username, full_name: fullName, password };
+        const { detail } = await api<{ detail: string }>("/auth/register", { method: "POST", json });
+        setNotice(detail);
+        setRegistering(false);
+        setPassword("");
+      } else {
+        onLogin(await api<User>("/auth/login", { method: "POST", json: { username, password } }));
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -49,19 +66,44 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
       <section className="flex items-center justify-center px-4 py-12">
         <form onSubmit={submit} className="w-full max-w-sm space-y-5">
           <div>
-            <h2 className="text-[24px] font-semibold">Вход в систему</h2>
-            <p className="mt-1 text-[15px] text-muted">Учётную запись выдаёт администратор.</p>
+            <h2 className="text-[24px] font-semibold">{registering ? "Заявка на доступ" : "Вход в систему"}</h2>
+            <p className="mt-1 text-[15px] text-muted">
+              {registering ? "Войти можно будет после того, как администратор одобрит заявку." : "Доступ открывает администратор."}
+            </p>
           </div>
-          <Field label="Логин">
-            <input className="field" autoComplete="username" required autoFocus value={username} onChange={(e) => setUsername(e.target.value)} />
+          {registering && (
+            <Field label="ФИО">
+              <input className="field" autoComplete="name" maxLength={200} value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Иванов Иван Иванович" />
+            </Field>
+          )}
+          <Field label="Логин" hint={registering ? "Латиница, цифры, точка, дефис" : undefined}>
+            <input className="field" autoComplete="username" required autoFocus pattern={registering ? "[A-Za-z0-9._\\-]{3,64}" : undefined} value={username} onChange={(e) => setUsername(e.target.value)} />
           </Field>
-          <Field label="Пароль">
-            <input className="field" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+          <Field label="Пароль" hint={registering ? "Не короче 8 символов" : undefined}>
+            <input className="field" type="password" autoComplete={registering ? "new-password" : "current-password"} required minLength={registering ? 8 : undefined} maxLength={registering ? 72 : undefined} value={password} onChange={(e) => setPassword(e.target.value)} />
           </Field>
           {error && <ErrorNote>{error}</ErrorNote>}
+          {notice && (
+            <p role="status" className="rounded-md border border-ins/30 bg-ins/5 px-4 py-3 text-sm text-ins">
+              {notice}
+            </p>
+          )}
           <Button className="w-full py-2.5" disabled={busy}>
-            {busy ? "Вход…" : "Войти"}
+            {registering ? (busy ? "Отправка…" : "Отправить заявку") : busy ? "Вход…" : "Войти"}
           </Button>
+          {canRegister && (
+          <button
+            type="button"
+            className="w-full text-sm text-seal hover:underline"
+            onClick={() => {
+              setRegistering(!registering);
+              setError(null);
+              setNotice(null);
+            }}
+          >
+            {registering ? "Уже есть учётная запись — войти" : "Нет учётной записи — подать заявку"}
+          </button>
+          )}
         </form>
       </section>
     </div>

@@ -75,6 +75,14 @@ def admin_user(user: Annotated[User, Depends(current_user)]) -> User:
     return user
 
 
+def norms_user(user: Annotated[User, Depends(current_user)]) -> User:
+    """Справочник актов ведёт юрист; администратору он доступен тоже."""
+    if not (user.is_admin or user.is_lawyer):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Недостаточно прав")
+    return user
+
+
 CurrentUser = Annotated[User, Depends(current_user)]
 AdminUser = Annotated[User, Depends(admin_user)]
+NormsUser = Annotated[User, Depends(norms_user)]
 DB = Annotated[Session, Depends(get_db)]

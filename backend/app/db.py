@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, DateTime, String, create_engine
+from sqlalchemy import JSON, DateTime, String, create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from app.config import get_settings
@@ -29,6 +29,10 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(200), default="")
     password_hash: Mapped[str] = mapped_column(String(100))
     is_admin: Mapped[bool] = mapped_column(default=False)
+    # Юрист ведёт справочник актов, но не управляет учётными записями.
+    is_lawyer: Mapped[bool] = mapped_column(default=False)
+    # Заявка со страницы входа, по которой администратор ещё не принял решение.
+    is_pending: Mapped[bool] = mapped_column(default=False)
     is_active: Mapped[bool] = mapped_column(default=True)
     # Увеличивается при смене пароля и выходе — старые сессии перестают действовать.
     token_version: Mapped[int] = mapped_column(default=0)
@@ -70,3 +74,12 @@ def get_db() -> Iterator[Session]:
 def init_db() -> None:
     # ponytail: create_all вместо миграций; подключить Alembic при первом изменении схемы.
     Base.metadata.create_all(engine)
+    # ponytail: признаки, добавленные после первого релиза, дописываются в старую БД вручную;
+    # правка сложнее новой булевой колонки — повод подключить Alembic.
+    existing = {c["name"] for c in inspect(engine).get_columns("users")}
+    with engine.begin() as conn:
+        for column in ("is_lawyer", "is_pending"):
+            if column not in existing:
+                conn.execute(
+                    text(f"ALTER TABLE users ADD COLUMN {column} BOOLEAN NOT NULL DEFAULT FALSE")
+                )

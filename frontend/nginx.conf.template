@@ -1,5 +1,5 @@
 # Шаблон: при старте контейнера ${TRUSTED_PROXY} подставляется из окружения (envsubst образа nginx).
-# Перебор паролей: не более 10 попыток входа в минуту с одного адреса
+# Перебор паролей: не более 10 запросов в минуту с одного адреса на вход, заявку и смену пароля
 # (плюс блокировка учётной записи в самом приложении).
 limit_req_zone $binary_remote_addr zone=login:10m rate=10r/m;
 # Запуски модели и загрузки (POST /api/tools/…) с одного адреса: не больше 4 одновременно и
@@ -24,7 +24,8 @@ server {
     real_ip_header X-Forwarded-For;
     real_ip_recursive on;
 
-    location = /api/auth/login {
+    # Вход, заявка на регистрацию и смена пароля — всё, где перебирают пароли или логины.
+    location ~ ^/api/auth/(login|register|password)$ {
         limit_req zone=login burst=5 nodelay;
         limit_req_status 429;
         include /etc/nginx/proxy-backend.inc;

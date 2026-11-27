@@ -47,8 +47,16 @@ journal) and the LLM server. The app also locks an account after 5 failed logins
 `User.token_version`; bumping it (logout, password change) revokes all sessions. Passwords are
 checked against bcrypt's 72-*byte* limit (Cyrillic = 2 bytes/char) — exceeding it must be a 422/401,
 never a 500. First admin is created on startup from `ADMIN_USERNAME`/`ADMIN_PASSWORD` if the users
-table is empty. Schema is `create_all` with no migrations: adding a column requires a migration
-or recreating the DB volume.
+table is empty. Roles are two independent flags: `is_admin` (user management) and `is_lawyer`
+(norms registry; `NormsUser` dependency admits lawyers and admins). `POST /api/auth/register`
+creates an account with `is_active=false, is_pending=true` that an admin approves (any change of
+`is_active` clears `is_pending`); it answers identically for a free and a taken username, is capped
+by `MAX_PENDING`, refuses while no admin exists (a non-empty users table would block
+`bootstrap_admin`) and can be turned off with `REGISTRATION_ENABLED=false`.
+`POST /api/auth/password` changes one's own password. Schema is `create_all` with no migrations:
+`init_db` adds the later boolean columns (`users.is_lawyer`, `users.is_pending`) by hand; anything
+beyond a new boolean column should bring in Alembic. Diagrams and the permission matrix: `docs/AUTH.md`,
+`docs/ARCHITECTURE.md` — keep them in sync with auth and architecture changes.
 
 **LLM client (`app/llm.py`):** hand-rolled httpx client for `/v1/chat/completions` (streaming SSE)
 and `/v1/models`. Everything model-specific is config, not code: `LLM_EXTRA_BODY` (JSON, e.g.
